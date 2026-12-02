@@ -104,9 +104,10 @@ elfldr_sanity_check(uint8_t *elf, size_t elf_size) {
   return 0;
 }
 
-/*
- * Load an ELF into the address space of a process with the given pid.
- */
+/* Map the ELF into the target with pt_mmap (RWX) and build it in a local
+ * buffer: copy the PT_LOAD data, apply R_X86_64_RELATIVE relocations against
+ * the target base, push the image with mdbg_copyin, then apply segment
+ * protections. Returns the relocated entry point or 0. */
 static intptr_t
 elfldr_load(pid_t pid, uint8_t *elf, intptr_t *baseaddr) {
   Elf64_Ehdr *ehdr = (Elf64_Ehdr *)elf;
@@ -215,6 +216,8 @@ elfldr_load(pid_t pid, uint8_t *elf, intptr_t *baseaddr) {
   return ctx.base_addr + ehdr->e_entry;
 }
 
+/* Redirect the stopped process into the loaded ELF: push the old rip as the
+ * return address and set rip to the entry point. */
 static int
 elfldr_prepare_exec(pid_t pid, uint8_t *elf, intptr_t *baseaddr) {
   intptr_t entry;
@@ -243,6 +246,9 @@ elfldr_prepare_exec(pid_t pid, uint8_t *elf, intptr_t *baseaddr) {
   return 0;
 }
 
+/* Escape the sandbox for the target: point its root and jail directories at
+ * the root vnode, swap in the kernel's prison0, set uid 0, all-ones
+ * capabilities and a privileged authid. */
 static int
 elfldr_raise_privileges(pid_t pid) {
   unsigned char caps[16] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
@@ -307,6 +313,9 @@ elfldr_exec(pid_t pid, int stdio, uint8_t *elf, intptr_t *baseaddr) {
   return error;
 }
 
+/* Override the target's libc heap limit by following the proc param (+56) to
+ * sceLibcParam, whose +16 holds a pointer to the heap size. For -1 a scratch
+ * word set to 1 is also installed at +32. */
 static int
 elfldr_set_heap_size(pid_t pid, uint32_t size) {
   intptr_t sceLibcHeapExtendedAlloc;
@@ -418,6 +427,9 @@ elfldr_readfile(const char *path) {
   return buf;
 }
 
+/* Runs in the rfork'ed child: clear the budget, open the deci stdio
+ * devices, request PTRACE_TRACEME, then exec a stock system eboot so the
+ * child stops at exec as a traced process the payload can be loaded into. */
 static int
 elfldr_rfork_entry(void *progname) {
   const char *SceSpZeroConf = "/system/vsh/app/NPXS21016/eboot.bin";
@@ -452,9 +464,10 @@ elfldr_rfork_entry(void *progname) {
   return 0;
 }
 
-/*
- * Execute an ELF inside a new process.
- */
+/* Create a traced, empty process to host the ELF: rfork a child that execs
+ * a system eboot, attach (retrying while EBUSY), relocate its libraries,
+ * plant an int3 at a fixed offset from the dynlib entry and run until it
+ * hits it, restore the byte, then load the ELF. */
 pid_t
 elfldr_spawn(char *argv[], int stdio, intptr_t *baseaddr) {
   uint8_t int3instr = 0xcc;

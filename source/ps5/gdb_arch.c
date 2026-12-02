@@ -24,6 +24,9 @@ along with this program; see the file COPYING. If not, see
 #include "elfldr.h"
 #include <ptrace.h>
 
+/* Issue ptrace with this process's ucred temporarily replaced by a
+ * privileged authid and all-ones capabilities, so the kernel permits
+ * tracing other processes. The original ucred values are restored after. */
 static int
 sys_ptrace(int request, pid_t pid, caddr_t addr, int data) {
   uint8_t privcaps[16] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
@@ -82,6 +85,8 @@ gdb_detach(pid_t pid, int sig) {
   return 0;
 }
 
+/* Single-step the inferior. FreeBSD ptrace treats addr == 1 as "resume at
+ * the current PC", so a zero (unset) address is mapped to 1. */
 int
 gdb_step(int pid, intptr_t addr, int sig) {
   if(!addr) {
@@ -95,6 +100,8 @@ gdb_step(int pid, intptr_t addr, int sig) {
   return 0;
 }
 
+/* Resume the inferior, delivering sig. FreeBSD ptrace treats addr == 1 as
+ * "continue at the current PC", so a zero (unset) address is mapped to 1. */
 int
 gdb_continue(pid_t pid, intptr_t addr, int sig) {
   if(!addr) {

@@ -46,6 +46,8 @@ gdb_detach(pid_t pid, int sig) {
   return 0;
 }
 
+/* Single-step the inferior. FreeBSD ptrace treats addr == 1 as "resume at
+ * the current PC", so a zero (unset) address is mapped to 1. */
 int
 gdb_step(int pid, intptr_t addr, int sig) {
   if(!addr) {
@@ -59,6 +61,8 @@ gdb_step(int pid, intptr_t addr, int sig) {
   return 0;
 }
 
+/* Resume the inferior, delivering sig. FreeBSD ptrace treats addr == 1 as
+ * "continue at the current PC", so a zero (unset) address is mapped to 1. */
 int
 gdb_continue(pid_t pid, intptr_t addr, int sig) {
   if(!addr) {

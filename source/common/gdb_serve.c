@@ -14,6 +14,9 @@ You should have received a copy of the GNU General Public License
 along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
+#include <errno.h>
+#include <poll.h>
+#include <time.h>
 #include <sys/types.h>
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -59,6 +62,31 @@ gdb_thread(void *args) {
   return NULL;
 }
 
+/* Detect a suspend/resume cycle: CLOCK_MONOTONIC does not advance in rest
+ * mode, so the wall-clock minus monotonic offset jumps by the time spent
+ * asleep. A jump over 5 seconds means the listener must be recreated. */
+static int
+resumed_from_suspend(void) {
+  static time_t last_offset;
+  static int known;
+  struct timespec mono;
+  time_t offset;
+  int resumed;
+
+  if(clock_gettime(CLOCK_MONOTONIC, &mono)) {
+    return 0;
+  }
+  offset = time(0) - mono.tv_sec;
+  resumed = known && offset - last_offset > 5;
+  last_offset = offset;
+  known = 1;
+
+  return resumed;
+}
+
+/* Accept GDB connections, one thread each. Returns (so the caller can
+ * rebuild the socket) when the system resumed from suspend, poll reports the
+ * listener broken, or accept keeps failing while the socket looks ready. */
 int
 gdb_serve(uint16_t port) {
   struct sockaddr_in server_addr;
@@ -78,9 +106,6 @@ gdb_serve(uint16_t port) {
 
   signal(SIGPIPE, SIG_IGN);
 
-  /*
-   * Enumerate all AF_INET IPs
-   */
   for(struct ifaddrs *ifa = ifaddr; ifa != NULL; ifa = ifa->ifa_next) {
     if(ifa->ifa_addr == NULL) {
       continue;
@@ -139,12 +164,42 @@ gdb_serve(uint16_t port) {
 
   addr_len = sizeof(client_addr);
 
+  fcntl(srvfd, F_SETFL, fcntl(srvfd, F_GETFL, 0) | O_NONBLOCK);
+
+  int stale = 0;
+
   while(1) {
+    struct pollfd pfd = { .fd = srvfd, .events = POLLIN };
+    int ready = poll(&pfd, 1, 1000);
+
+    if(!ready) {
+      stale = 0;
+    }
+    if(resumed_from_suspend()) {
+      LOG_PUTS("the system resumed, opening a new listener");
+      break;
+    }
+    if(ready > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))) {
+      LOG_PUTS("the listener was lost, opening a new one");
+      break;
+    }
+
+    addr_len = sizeof(client_addr);
     if((connfd = accept(srvfd, (struct sockaddr *)&client_addr, &addr_len))
        < 0) {
+      if(errno == EINTR || errno == ECONNABORTED || errno == EAGAIN
+         || errno == EWOULDBLOCK) {
+        if(ready != 0 && ++stale >= 5) {
+          LOG_PUTS("the listener went stale, opening a new one");
+          break;
+        }
+        continue;
+      }
       LOG_PERROR("accept");
       break;
     }
+    stale = 0;
+    fcntl(connfd, F_SETFL, fcntl(connfd, F_GETFL, 0) & ~O_NONBLOCK);
 
     pthread_create(&trd, NULL, gdb_thread, (void *)(long)connfd);
   }

@@ -39,6 +39,9 @@ typedef struct notify_request {
 
 int sceKernelSendNotificationRequest(int, notify_request_t *, size_t, int);
 
+/* Find a process by thread name from the raw KERN_PROC_ALL sysctl buffer
+ * (mib 1.14.8.0), reading kinfo_proc fields at fixed offsets (pid at 72,
+ * tdname at 447). Skips this process. */
 static pid_t
 find_pid(const char *name) {
   int mib[4] = { 1, 14, 8, 0 };

@@ -87,10 +87,9 @@ gdb_hex2bin(const char *str, void *bin, size_t size) {
   return 0;
 }
 
-/*
- * Flush stdout of the interior to the connecting client, and look for Ctrl-c
- * sequence from the client.
- */
+/* Poll the client socket and the inferior's stdio pipe for 1 ms. A 0x03 byte
+ * from the client is GDB's interrupt (SIGSTOP); inferior output is forwarded
+ * to the client as 'O' notification packets. */
 static int
 gdb_response_stdio(gdb_session_t *sess) {
   struct pollfd fds[2];
@@ -154,6 +153,9 @@ gdb_response_stdio(gdb_session_t *sess) {
   return 0;
 }
 
+/* Wait for the inferior with WNOHANG so client interrupts and inferior
+ * output are still serviced while it runs; a pending interrupt is sent to
+ * the inferior as a signal. The wait status becomes a W/X/S stop reply. */
 static int
 gdb_waitpid(gdb_session_t *sess, char *data, size_t size) {
   int status = 0;
@@ -251,6 +253,9 @@ gdb_response_detach(gdb_session_t *sess, const char *data, size_t size) {
   return gdb_pkt_puts(sess->fd, "OK");
 }
 
+/* Reply in GDB's x86-64 'g' layout: rax..rip as 64-bit values followed by
+ * eflags..gs as 32-bit values, each byte-swapped so the hex string is in
+ * little-endian target byte order. */
 static int
 gdb_response_getregs(gdb_session_t *sess, const char *data, size_t size) {
   uint64_t gprmap[GDB_GPR_MAX];
@@ -318,6 +323,9 @@ gdb_response_kill(gdb_session_t *sess, const char *data, size_t size) {
   return 0;
 }
 
+/* Read target memory and hex-encode it in 8-byte words. The bswap64 makes
+ * %016lx print the bytes in memory order; the last word may overrun len,
+ * so the string is truncated to len * 2 characters. */
 static int
 gdb_response_getmem(gdb_session_t *sess, const char *data, size_t size) {
   char dbuf[GDB_PKT_MAX_SIZE / 2];
@@ -552,6 +560,9 @@ gdb_response_fsclose(gdb_session_t *sess, const char *data, size_t size) {
   }
 }
 
+/* Handle vFile:pwrite:<fd>,<offset>,<data>. The data after the second comma
+ * is binary with RSP '}' escaping, so it is copied out of the packet and
+ * unescaped before the write. */
 static int
 gdb_response_fswrite(gdb_session_t *sess, const char *data, size_t size) {
   const char *tok;
@@ -597,6 +608,9 @@ gdb_response_fswrite(gdb_session_t *sess, const char *data, size_t size) {
   return r;
 }
 
+/* Handle vRun: hex-decode the program path, create a non-blocking pipe that
+ * becomes the inferior's stdout/stderr (drained by gdb_response_stdio), and
+ * spawn the program stopped, recording its load base for qOffsets. */
 static int
 gdb_response_run(gdb_session_t *sess, const char *data, size_t size) {
   char filename[PATH_MAX];

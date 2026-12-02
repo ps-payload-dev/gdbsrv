@@ -201,6 +201,9 @@ gdb_copyout(pid_t pid, intptr_t addr, void *buf, size_t len) {
   return 0;
 }
 
+/* Write memory with PTRACE_POKEDATA, which only moves whole 8-byte words. A
+ * short tail is merged into the word read back first so the neighbouring
+ * bytes are preserved. */
 int
 gdb_copyin(pid_t pid, const void *buf, intptr_t addr, size_t len) {
   long val;
@@ -222,6 +225,9 @@ gdb_copyin(pid_t pid, const void *buf, intptr_t addr, size_t len) {
   return 0;
 }
 
+/* Fork a child that calls PTRACE_TRACEME and execs the target, which then
+ * stops on the exec SIGTRAP; the parent waits for that stop. The child
+ * closes inherited fds and points stdout/stderr at the stdio pipe. */
 pid_t
 gdb_spawn(char *argv[], int stdio, intptr_t *baseaddr) {
   pid_t pid;

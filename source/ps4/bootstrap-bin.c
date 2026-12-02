@@ -15,7 +15,6 @@ You should have received a copy of the GNU General Public License
 along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
-/* The payload ELF to embed, passed by Makefile.bin as BOOT_ELF. */
 #ifndef BOOT_ELF
 #error BOOT_ELF is undefined
 #endif
@@ -137,6 +136,10 @@ munmap(void *addr, unsigned long len) {
   return (int)__syscall(73, addr, len);
 }
 
+/* Maps the ELF into one anonymous RWX region, copies each PT_LOAD segment to
+ * its offset, applies R_X86_64_RELATIVE relocations by hand (payloads are
+ * position independent) and calls the entry point. No libc or dynamic
+ * loader exists in this flat binary. */
 static void
 payload_exec(const unsigned char *elf) {
   Elf64_Ehdr *ehdr = (Elf64_Ehdr *)elf;

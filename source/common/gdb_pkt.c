@@ -83,6 +83,9 @@ gdb_pkt_sync(int fd) {
   }
 }
 
+/* Frame data as $<payload>#<csum> and wait for the peer's ack byte. The
+ * bytes $ # * } are escaped as '}' followed by (byte ^ 0x20), and the
+ * checksum covers the escaped stream. A 0x03 reply (Ctrl-C) yields EINTR. */
 int
 gdb_pkt_put(int fd, const char *data, size_t size) {
   uint8_t checksum = 0;
@@ -196,6 +199,9 @@ gdb_pkt_notify_perror(int fd, const char *s) {
   return gdb_pkt_notify(fd, buf, strlen(buf));
 }
 
+/* Read one RSP packet: skip to '$', collect bytes up to '#', then verify the
+ * two hex checksum digits. Reply '+' and hand the payload to cb on a match,
+ * or '-' (nak) on mismatch. */
 int
 gdb_pkt_get(int fd, gdb_pkt_cb_t *cb, void *ctx) {
   uint8_t checksum = 0;

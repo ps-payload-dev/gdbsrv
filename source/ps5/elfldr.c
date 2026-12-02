@@ -93,9 +93,10 @@ pt_load(elfldr_ctx_t *ctx, Elf64_Phdr *phdr) {
   return 0;
 }
 
-/*
- * .
- */
+/* Map the ELF into the target with pt_mmap and build it in a local mirror:
+ * copy the PT_LOAD data, apply R_X86_64_RELATIVE relocations against the
+ * target base, push the whole image with pt_copyin, then protect each
+ * segment (executable ones via kernel_mprotect). Returns the entry or 0. */
 static intptr_t
 elfldr_load(elfldr_ctx_t *ctx) {
   Elf64_Ehdr *ehdr = (Elf64_Ehdr *)ctx->elf;
@@ -180,9 +181,6 @@ elfldr_load(elfldr_ctx_t *ctx) {
     error = 1;
   }
 
-  /*
-   * Set protection bits on mapped segments.
-   */
   for(int i = 0; i < ehdr->e_phnum && !error; i++) {
     if(phdr[i].p_type != PT_LOAD || phdr[i].p_memsz == 0) {
       continue;
@@ -217,6 +215,10 @@ elfldr_load(elfldr_ctx_t *ctx) {
   return ctx->base_addr + ehdr->e_entry;
 }
 
+/* Build the argument block passed in rdi to the payload. Two IPv6 UDP
+ * sockets with overlapping kernel pktopts (kernel_overlap_sockets) and a
+ * pipe give it kernel read/write primitives. dlsym is found by following the
+ * jmp rel32 in the stub at +4 of the resolved libkernel symbol. */
 static intptr_t
 elfldr_payload_args(pid_t pid) {
   int victim_sock;
@@ -303,6 +305,9 @@ elfldr_payload_args(pid_t pid) {
   return args;
 }
 
+/* Redirect the stopped process into the loaded ELF: push the old rip as a
+ * return address on a 16-byte aligned stack, set rip to the entry and rdi to
+ * the args block, then single-step once. */
 static int
 elfldr_prepare_exec(elfldr_ctx_t *ctx) {
   intptr_t entry;
@@ -385,6 +390,9 @@ elfldr_set_procname(pid_t pid, const char *name) {
   return 0;
 }
 
+/* Give the target full ucred capabilities only while it is prepared, wire
+ * stdio to fds 1 and 2 through a descriptor duplicated from this process,
+ * load the ELF, then restore the original capabilities. */
 static int
 elfldr_exec(pid_t pid, int stdio, uint8_t *elf, intptr_t *baseaddr) {
   uint8_t privcaps[16] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
@@ -432,6 +440,9 @@ elfldr_exec(pid_t pid, int stdio, uint8_t *elf, intptr_t *baseaddr) {
   return error;
 }
 
+/* Copy envp into a fresh mapping in the target (pointer array followed by
+ * the strings) and point the target libc's 'environ' variable, resolved by
+ * NID, at it. */
 static int
 elfldr_set_environ(pid_t pid, char **envp) {
   size_t size = sizeof(char *);
@@ -496,6 +507,9 @@ elfldr_set_environ(pid_t pid, char **envp) {
   return 0;
 }
 
+/* Override the target's libc heap limit by following sceProcParam (+56) to
+ * sceLibcParam, whose +16 holds a pointer to the heap size. For -1 the field
+ * at +72 is also copied into +32. */
 static int
 elfldr_set_heap_size(pid_t pid, ssize_t size) {
   intptr_t sceLibcHeapSize;
@@ -586,6 +600,9 @@ sys_budget_set(long budget) {
   return __syscall(0x23b, budget);
 }
 
+/* Runs in the rfork'ed child: clear the budget, open the deci stdio
+ * devices, request PTRACE_TRACEME, then exec a stock system eboot so the
+ * child stops at exec as a traced process the payload can be loaded into. */
 static int
 elfldr_rfork_entry(void *progname) {
   char *const argv[] = { (char *)progname, 0 };
@@ -617,6 +634,10 @@ elfldr_rfork_entry(void *progname) {
   return -1;
 }
 
+/* Create a traced, empty process to host the ELF: rfork a child that execs
+ * a system eboot, relocate its libraries, plant an int3 at a fixed offset
+ * from the dynlib entry and run until it hits it (so the process is fully
+ * initialised), restore the byte, then set up name, env and cwd and load. */
 pid_t
 elfldr_spawn(char *argv[], int stdio, intptr_t *baseaddr) {
   uint8_t int3instr = 0xcc;

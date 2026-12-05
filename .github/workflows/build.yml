@@ -38,6 +38,9 @@ jobs:
       - name: Checkout gdbsrv
         uses: actions/checkout@v4
 
+      - name: Fetch dependencies
+        run: make PLATFORM=ps4 deps/lib-ptrace/.git
+
       - name: Build PS4 and PS5
         run: |
           make PLATFORM=ps4 clean all &
